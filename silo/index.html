@@ -1,0 +1,391 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Silo à granulés — modèle 3D et coupes</title>
+<style>
+  :root { --bois:#c8a46e; --granule:#8a5a2b; --fond:#f6f4f0; --txt:#222; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.4 system-ui, sans-serif; color:var(--txt); background:var(--fond); }
+  header { padding:8px 14px; background:#3b2a1a; color:#fff; }
+  header h1 { margin:0; font-size:17px; }
+  header p { margin:2px 0 0; font-size:12px; opacity:.85; }
+  main { display:grid; grid-template-columns: 360px 1fr; gap:10px; padding:10px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } .coupes { grid-template-columns: 1fr !important; } #vue3d { height: 60vh; } }
+  .panneau { background:#fff; border-radius:8px; padding:10px 12px; box-shadow:0 1px 3px #0002; }
+  .panneau h2 { font-size:14px; margin:10px 0 6px; border-bottom:1px solid #eee; padding-bottom:3px; }
+  .panneau h2:first-child { margin-top:0; }
+  label.l { display:grid; grid-template-columns: 1fr 70px; align-items:center; gap:6px; margin:4px 0; }
+  label.l input[type=range] { grid-column: 1 / span 2; width:100%; }
+  input[type=number] { width:70px; }
+  table.grille { border-collapse:collapse; width:100%; margin-top:4px; }
+  table.grille th, table.grille td { border:1px solid #ddd; padding:3px; text-align:center; font-size:12px; }
+  table.grille td input[type=number] { width:58px; }
+  table.grille td input[type=range] { width:80px; }
+  .res { display:grid; grid-template-columns: 1fr auto; gap:2px 10px; }
+  .res b { text-align:right; }
+  .grand { font-size:20px; color:#7a3e00; }
+  .droite { display:flex; flex-direction:column; gap:10px; }
+  #vue3d { position:relative; background:#fff; border-radius:8px; box-shadow:0 1px 3px #0002; height:58vh; min-height:380px; overflow:hidden; }
+  #vue3d canvas { display:block; }
+  #erreur3d { position:absolute; inset:0; display:none; align-items:center; justify-content:center; padding:20px; text-align:center; color:#900; }
+  .coupes { display:grid; grid-template-columns: 1fr 1fr; gap:10px; }
+  .coupes .panneau canvas { width:100%; height:260px; display:block; }
+  .petit { font-size:12px; color:#666; }
+  .radio { display:flex; gap:10px; flex-wrap:wrap; margin:4px 0; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<header>
+  <h1>Silo à granulés — modèle 3D, coupes et tonnage</h1>
+  <p>Règle la surface des granulés (9 points) jusqu'à ce que le modèle ressemble à ce que tu vois par la trappe ; le tonnage se recalcule. Souris : clic gauche pour tourner, molette pour zoomer, clic droit pour déplacer.</p>
+</header>
+<main>
+<div class="panneau">
+  <h2>Silo (dimensions intérieures)</h2>
+  <label class="l">Profondeur (m), de la trappe au fond <input type="number" id="L" value="3.58" step="0.01"></label>
+  <label class="l">Largeur (m) <input type="number" id="W" value="2.81" step="0.01"></label>
+  <label class="l">Hauteur utile (m), du plafond du silo aux vis <input type="number" id="H" value="2.18" step="0.01"></label>
+
+  <h2>Fond en W</h2>
+  <div class="radio">Vis dans le sens de :
+    <label><input type="radio" name="sens" value="prof" checked> la profondeur</label>
+    <label><input type="radio" name="sens" value="larg"> la largeur</label>
+  </div>
+  <label class="l">Hauteur de l'arête du W au-dessus des vis (m) <input type="number" id="arete" value="0.43" step="0.01"></label>
+  <label class="l">Angle des pentes (°) <input type="number" id="angN" value="34.4" step="0.1"><input type="range" id="ang" min="20" max="70" step="0.1" value="34.4"></label>
+  <label class="l">Largeur de chaque goulotte (m) <input type="number" id="goul" value="0.15" step="0.01"></label>
+  <div class="petit" id="infoW"></div>
+
+  <h2>Surface des granulés</h2>
+  <div class="radio">Saisie :
+    <label><input type="radio" name="mode" value="sol" checked> hauteur depuis le fond du silo</label>
+    <label><input type="radio" name="mode" value="haut"> distance sous le haut du silo</label>
+  </div>
+  <table class="grille" id="grille"></table>
+  <div class="petit">« Gauche / droite » vus depuis la trappe, en regardant vers le fond. Entre les 9 points, la surface est interpolée.</div>
+
+  <h2>Granulés et consommation</h2>
+  <label class="l">Densité en vrac (t/m³) <input type="number" id="dens" value="0.65" step="0.01"></label>
+  <label class="l">Hauteur moyenne quand le silo est plein (m) <input type="number" id="plein" value="2.08" step="0.02"></label>
+  <label class="l" title="Moyenne depuis le 21/10/2026 : 0,25 t/j ; par temps froid (1 à 5 °C) : environ 0,32 t/j ; par temps doux : environ 0,20 t/j">Consommation (t/jour) <input type="number" id="conso" value="0.32" step="0.01"></label>
+  <label class="l">Date de l'observation <input type="date" id="date" value="2026-11-27" style="width:130px"></label>
+  <label class="l">Livraison prévue (t) <input type="number" id="livr" value="10" step="0.5"></label>
+
+  <div class="petit">Consommation constatée depuis la livraison du 21/10/2026 : 0,25 t/j en moyenne ; environ 0,32 t/j par temps froid (1 à 5 °C), 0,20 t/j par temps doux. Eau chaude seule (été) : 0,10 t/j.</div>
+
+  <h2>Résultat</h2>
+  <div class="res" id="res"></div>
+
+  <h2>Coupes</h2>
+  <label class="l">Coupe longitudinale à (m depuis la gauche) <input type="number" id="cyN" step="0.01"><input type="range" id="cy" min="0" max="1" step="0.005" value="0.25"></label>
+  <label class="l">Coupe transversale à (m depuis la trappe) <input type="number" id="cxN" step="0.01"><input type="range" id="cx" min="0" max="1" step="0.005" value="0.5"></label>
+</div>
+
+<div class="droite">
+  <div id="vue3d"><div id="erreur3d">La vue 3D n'a pas pu se charger (pas d'accès à Internet pour la bibliothèque three.js ?). Les coupes et le calcul ci-dessous fonctionnent quand même.</div></div>
+  <div class="coupes">
+    <div class="panneau"><b>Coupe longitudinale</b> <span class="petit">(trappe à gauche, fond à droite)</span><canvas id="coupeL"></canvas></div>
+    <div class="panneau"><b>Coupe transversale</b> <span class="petit">(gauche à gauche, vue depuis la trappe)</span><canvas id="coupeT"></canvas></div>
+  </div>
+</div>
+</main>
+
+<script>
+// ---------- Modèle (sans dépendance) ----------
+const $ = id => document.getElementById(id);
+const LIGNES = ['Avant (trappe)', 'Milieu', 'Fond'];
+const COLS = ['Gauche', 'Centre', 'Droite'];
+// hauteurs depuis le fond du silo (m), état estimé au 26/11 au soir
+// surface mesurée le 27/11/2026
+const grilleInit = [[1.78, 1.33, 1.33], [1.08, 0.38, 0.36], [0.00, 0.00, 0.00]];
+
+function construireGrille() {
+  const t = $('grille');
+  let h = '<tr><th></th>' + COLS.map(c => `<th>${c}</th>`).join('') + '</tr>';
+  for (let i = 0; i < 3; i++) {
+    h += `<tr><th>${LIGNES[i]}</th>`;
+    for (let j = 0; j < 3; j++) {
+      h += `<td><input type="number" step="0.05" id="g${i}${j}" value="${grilleInit[i][j]}"><br><input type="range" id="r${i}${j}" min="0" max="2.18" step="0.01" value="${grilleInit[i][j]}"></td>`;
+    }
+    h += '</tr>';
+  }
+  t.innerHTML = h;
+}
+construireGrille();
+
+function lire() {
+  const p = {
+    L: +$('L').value, W: +$('W').value, H: +$('H').value,
+    sens: document.querySelector('input[name=sens]:checked').value,
+    ang: +$('ang').value, goul: +$('goul').value,
+    mode: document.querySelector('input[name=mode]:checked').value,
+    dens: +$('dens').value, plein: +$('plein').value, conso: +$('conso').value,
+    date: $('date').value, livr: +$('livr').value,
+    cy: +$('cy').value, cx: +$('cx').value,
+  };
+  p.g = [0, 1, 2].map(i => [0, 1, 2].map(j => {
+    const v = +$(`g${i}${j}`).value;
+    return p.mode === 'haut' ? p.H - v : v;
+  }));
+  return p;
+}
+
+// fond du silo (hauteur des pentes) au point x (depuis la trappe), y (depuis la gauche)
+function fond(p, x, y) {
+  const w = p.sens === 'prof' ? p.W : p.L;
+  const t = p.sens === 'prof' ? y : x;
+  const q = w / 4, c = p.goul, tan = Math.tan(p.ang * Math.PI / 180);
+  const centre = t < w / 2 ? q : 3 * q;
+  const d = Math.abs(t - centre);
+  const hmax = Math.max(q - c / 2, 0) * tan;
+  return Math.min(Math.max(d - c / 2, 0) * tan, hmax);
+}
+function hauteurArete(p) {
+  const w = p.sens === 'prof' ? p.W : p.L;
+  return Math.max(w / 4 - p.goul / 2, 0) * Math.tan(p.ang * Math.PI / 180);
+}
+// surface des granulés (interpolation bilinéaire sur la grille 3 x 3)
+function surface(p, x, y) {
+  const u = Math.min(Math.max(x / p.L * 2, 0), 2), v = Math.min(Math.max(y / p.W * 2, 0), 2);
+  const i = Math.min(1, Math.floor(u)), j = Math.min(1, Math.floor(v));
+  const fu = u - i, fv = v - j, g = p.g;
+  const h = g[i][j] * (1 - fu) * (1 - fv) + g[i + 1][j] * fu * (1 - fv) + g[i][j + 1] * (1 - fu) * fv + g[i + 1][j + 1] * fu * fv;
+  return Math.min(Math.max(h, 0), p.H);
+}
+function volume(p, fnSurf) {
+  const nx = 180, ny = 140, dx = p.L / nx, dy = p.W / ny;
+  let v = 0;
+  for (let a = 0; a < nx; a++) for (let b = 0; b < ny; b++) {
+    const x = (a + 0.5) * dx, y = (b + 0.5) * dy;
+    v += Math.max(0, fnSurf(x, y) - fond(p, x, y));
+  }
+  return v * dx * dy;
+}
+const fr = (n, d = 1) => n.toLocaleString('fr-FR', { minimumFractionDigits: d, maximumFractionDigits: d });
+function ajouterJours(iso, j) {
+  if (!iso || !isFinite(j)) return '—';
+  const d = new Date(iso + 'T20:00:00'); d.setTime(d.getTime() + j * 86400000);
+  return d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+}
+
+function calculer(p) {
+  const vNow = volume(p, (x, y) => surface(p, x, y));
+  const vFull = volume(p, () => Math.min(p.plein, p.H));
+  const tNow = vNow * p.dens, tFull = vFull * p.dens;
+  const libre = Math.max(tFull - tNow, 0);
+  const joursVide = tNow / p.conso;
+  const joursLivr = Math.max((p.livr - libre) / p.conso, 0);
+  const vMort = p.L * p.W * hauteurArete(p) - volume(p, () => hauteurArete(p));
+  $('infoW').textContent = `Arête du W à ${fr(hauteurArete(p), 2)} m ; volume perdu sous les pentes : ${fr(vMort, 2)} m³.`;
+  $('res').innerHTML = `
+    <span>Granulés dans le silo</span><b class="grand">${fr(tNow)} t</b>
+    <span>soit</span><b>${fr(vNow)} m³</b>
+    <span>Silo plein (à ${fr(p.plein, 2)} m)</span><b>${fr(tFull)} t (${fr(vFull)} m³)</b>
+    <span>Remplissage</span><b>${fr(100 * tNow / tFull, 0)} %</b>
+    <span>Place libre aujourd'hui</span><b>${fr(libre)} t</b>
+    <span>Silo vide vers le</span><b>${ajouterJours(p.date, joursVide)}</b>
+    <span>${fr(p.livr, 1)} t rentrent à partir du</span><b>${joursLivr === 0 ? 'maintenant' : ajouterJours(p.date, joursLivr)}</b>`;
+}
+
+// ---------- Coupes 2D ----------
+function dessinerCoupe(canvas, p, axe, pos) {
+  const dpr = window.devicePixelRatio || 1;
+  const wCss = canvas.clientWidth, hCss = canvas.clientHeight;
+  canvas.width = wCss * dpr; canvas.height = hCss * dpr;
+  const c = canvas.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  c.clearRect(0, 0, wCss, hCss);
+  const long = axe === 'L' ? p.L : p.W, m = 34;
+  const s = Math.min((wCss - 2 * m) / long, (hCss - 2 * m) / p.H);
+  const X = t => m + t * s, Y = z => hCss - m - z * s;
+  const n = 300, pts = [];
+  for (let k = 0; k <= n; k++) {
+    const t = k / n * long;
+    const x = axe === 'L' ? t : pos, y = axe === 'L' ? pos : t;
+    pts.push([t, fond(p, x, y), surface(p, x, y)]);
+  }
+  // granulés
+  c.beginPath();
+  pts.forEach(([t, zb, zs], k) => { const z = Math.max(zs, zb); k ? c.lineTo(X(t), Y(z)) : c.moveTo(X(t), Y(z)); });
+  for (let k = pts.length - 1; k >= 0; k--) c.lineTo(X(pts[k][0]), Y(pts[k][1]));
+  c.closePath(); c.fillStyle = '#8a5a2bcc'; c.fill();
+  // pentes du W (bois)
+  c.beginPath(); c.moveTo(X(0), Y(0));
+  pts.forEach(([t, zb]) => c.lineTo(X(t), Y(zb)));
+  c.lineTo(X(long), Y(0)); c.closePath(); c.fillStyle = '#c8a46e'; c.fill();
+  c.strokeStyle = '#7a5a2e'; c.lineWidth = 1.5; c.beginPath();
+  pts.forEach(([t, zb], k) => k ? c.lineTo(X(t), Y(zb)) : c.moveTo(X(t), Y(zb))); c.stroke();
+  // niveau plein
+  c.setLineDash([5, 4]); c.strokeStyle = '#2a7'; c.beginPath(); c.moveTo(X(0), Y(p.plein)); c.lineTo(X(long), Y(p.plein)); c.stroke(); c.setLineDash([]);
+  // contour du silo
+  c.strokeStyle = '#333'; c.lineWidth = 2; c.strokeRect(X(0), Y(p.H), long * s, p.H * s);
+  // graduations
+  c.fillStyle = '#333'; c.font = '11px system-ui'; c.textAlign = 'right';
+  for (let z = 0; z <= p.H + 1e-9; z += 0.5) { c.fillText(fr(z, 1), X(0) - 4, Y(z) + 4); c.beginPath(); c.moveTo(X(0) - 2, Y(z)); c.lineTo(X(0), Y(z)); c.stroke(); }
+  c.textAlign = 'center';
+  for (let t = 0; t <= long + 1e-9; t += 0.5) c.fillText(fr(t, 1), X(t), Y(0) + 14);
+  c.fillStyle = '#2a7'; c.textAlign = 'left'; c.fillText('niveau « plein »', X(0) + 4, Y(p.plein) - 4);
+  const lab = axe === 'L' ? `à ${fr(pos, 2)} m de la paroi gauche` : `à ${fr(pos, 2)} m de la trappe`;
+  c.fillStyle = '#555'; c.textAlign = 'right'; c.fillText(lab, X(long), Y(p.H) - 6);
+}
+
+// ---------- Vue 3D (three.js) ----------
+let vue = null;
+window.__silo = { lire, fond, surface, calculer };
+
+function majTout() {
+  const p = lire();
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) $(`r${i}${j}`).max = p.H;
+  $('cyN').value = (p.cy * p.W).toFixed(2); $('cxN').value = (p.cx * p.L).toFixed(2);
+  if (document.activeElement !== $('angN')) $('angN').value = p.ang;
+  if (document.activeElement !== $('arete')) $('arete').value = hauteurArete(p).toFixed(2);
+  calculer(p);
+  dessinerCoupe($('coupeL'), p, 'L', p.cy * p.W);
+  dessinerCoupe($('coupeT'), p, 'T', p.cx * p.L);
+  if (vue) vue.maj(p);
+}
+window.__majTout = majTout;
+
+document.addEventListener('input', e => {
+  const id = e.target.id || '';
+  if (/^g\d\d$/.test(id)) $('r' + id.slice(1)).value = e.target.value;
+  if (/^r\d\d$/.test(id)) $('g' + id.slice(1)).value = e.target.value;
+  if (id === 'angN') $('ang').value = e.target.value;
+  if (id === 'arete' || ((id === 'goul' || id === 'W' || id === 'L') && document.activeElement !== $('angN'))) {
+    const sens = document.querySelector('input[name=sens]:checked').value;
+    const w = sens === 'prof' ? +$('W').value : +$('L').value;
+    const run = Math.max(w / 4 - +$('goul').value / 2, 0.01);
+    const a = Math.atan(+$('arete').value / run) * 180 / Math.PI;
+    $('ang').value = a.toFixed(1); $('angN').value = a.toFixed(1);
+  }
+  if (id === 'cyN') $('cy').value = +e.target.value / +$('W').value;
+  if (id === 'cxN') $('cx').value = +e.target.value / +$('L').value;
+  majTout();
+});
+document.addEventListener('change', e => {
+  if (e.target.name === 'mode') {  // convertit les valeurs saisies
+    const H = +$('H').value;
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
+      const g = $(`g${i}${j}`); g.value = (H - +g.value).toFixed(2); $(`r${i}${j}`).value = g.value;
+    }
+  }
+  majTout();
+});
+window.addEventListener('resize', majTout);
+majTout();
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const box = document.getElementById('vue3d');
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(window.devicePixelRatio || 1);
+box.appendChild(renderer.domElement);
+const scene = new THREE.Scene(); scene.background = new THREE.Color('#ffffff');
+const camera = new THREE.PerspectiveCamera(40, 1, 0.05, 100);
+const controls = new OrbitControls(camera, renderer.domElement);
+scene.add(new THREE.AmbientLight(0xffffff, 0.7));
+const sun = new THREE.DirectionalLight(0xffffff, 0.9); sun.position.set(-3, 6, 4); scene.add(sun);
+let groupe = new THREE.Group(); scene.add(groupe);
+let premiere = true;
+
+function etiquette(texte, couleur = '#333') {
+  const cv = document.createElement('canvas'); cv.width = 512; cv.height = 96;
+  const c = cv.getContext('2d'); c.font = 'bold 44px system-ui'; c.fillStyle = couleur; c.textAlign = 'center'; c.textBaseline = 'middle';
+  c.fillText(texte, 256, 48);
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), depthTest: false }));
+  sp.scale.set(1.2, 0.225, 1); return sp;
+}
+// maillage z = f(x, y) ; repère three : X = profondeur, Y = hauteur, Z = largeur (gauche -> droite)
+function maillage(p, f, nx, ny, mat) {
+  const pos = [], idx = [];
+  for (let a = 0; a <= nx; a++) for (let b = 0; b <= ny; b++) {
+    const x = a / nx * p.L, y = b / ny * p.W; pos.push(x, f(x, y), y);
+  }
+  for (let a = 0; a < nx; a++) for (let b = 0; b < ny; b++) {
+    const i = a * (ny + 1) + b; idx.push(i, i + 1, i + ny + 1, i + 1, i + ny + 2, i + ny + 1);
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
+  return new THREE.Mesh(g, mat);
+}
+// bande verticale le long d'une paroi, entre le fond et la surface des granulés
+function jupe(p, F, mat) {
+  const res = new THREE.Group(), n = 160;
+  const bords = [
+    t => [t * p.L, 0], t => [t * p.L, p.W], t => [0, t * p.W], t => [p.L, t * p.W],
+  ];
+  for (const bord of bords) {
+    const pos = [], idx = [];
+    for (let k = 0; k <= n; k++) {
+      const [x, y] = bord(k / n), zb = F.fond(p, x, y), zs = Math.max(F.surface(p, x, y), zb);
+      pos.push(x, zb, y, x, zs, y);
+      if (k < n) { const i = 2 * k; idx.push(i, i + 1, i + 2, i + 1, i + 3, i + 2); }
+    }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
+    res.add(new THREE.Mesh(g, mat));
+  }
+  return res;
+}
+
+const F = window.__silo;
+function maj(p) {
+  scene.remove(groupe);
+  groupe.traverse(o => { if (o.geometry) o.geometry.dispose(); });
+  groupe = new THREE.Group();
+  const bois = new THREE.MeshLambertMaterial({ color: '#c8a46e', side: THREE.DoubleSide });
+  const gran = new THREE.MeshLambertMaterial({ color: '#8a5a2b', side: THREE.DoubleSide });
+  const nx = 110, ny = 85;
+  groupe.add(maillage(p, (x, y) => F.fond(p, x, y), nx, ny, bois));
+  // surface des granulés : cachée sous le fond là où il n'y en a plus
+  groupe.add(maillage(p, (x, y) => { const zb = F.fond(p, x, y), zs = F.surface(p, x, y); return zs > zb ? zs : zb - 0.002; }, nx, ny, gran));
+  groupe.add(jupe(p, F, new THREE.MeshLambertMaterial({ color: '#a0703c', side: THREE.DoubleSide, transparent: true, opacity: 0.45, depthWrite: false })));
+  // parois
+  const cage = new THREE.BoxGeometry(p.L, p.H, p.W);
+  const aretes = new THREE.LineSegments(new THREE.EdgesGeometry(cage), new THREE.LineBasicMaterial({ color: '#333' }));
+  aretes.position.set(p.L / 2, p.H / 2, p.W / 2); groupe.add(aretes);
+  const parois = new THREE.Mesh(cage, new THREE.MeshBasicMaterial({ color: '#d9c7a3', transparent: true, opacity: 0.07, side: THREE.BackSide, depthWrite: false }));
+  parois.position.copy(aretes.position); groupe.add(parois);
+  // niveau « plein »
+  const plein = new THREE.Mesh(new THREE.PlaneGeometry(p.L, p.W), new THREE.MeshBasicMaterial({ color: '#22aa77', transparent: true, opacity: 0.10, side: THREE.DoubleSide, depthWrite: false }));
+  plein.rotation.x = -Math.PI / 2; plein.position.set(p.L / 2, p.plein, p.W / 2); groupe.add(plein);
+  // plans de coupe
+  const pc = new THREE.MeshBasicMaterial({ color: '#2266cc', transparent: true, opacity: 0.12, side: THREE.DoubleSide, depthWrite: false });
+  const cL = new THREE.Mesh(new THREE.PlaneGeometry(p.L, p.H), pc); cL.position.set(p.L / 2, p.H / 2, p.cy * p.W); groupe.add(cL);
+  const cT = new THREE.Mesh(new THREE.PlaneGeometry(p.W, p.H), pc); cT.rotation.y = Math.PI / 2; cT.position.set(p.cx * p.L, p.H / 2, p.W / 2); groupe.add(cT);
+  // étiquettes
+  const e1 = etiquette('AVANT (trappe)', '#a33'); e1.position.set(-0.25, p.H + 0.25, p.W / 2); groupe.add(e1);
+  const e2 = etiquette('FOND (injection)', '#a33'); e2.position.set(p.L + 0.25, p.H + 0.25, p.W / 2); groupe.add(e2);
+  const e3 = etiquette('gauche'); e3.position.set(p.L / 2, p.H + 0.15, -0.2); groupe.add(e3);
+  const e4 = etiquette('droite'); e4.position.set(p.L / 2, p.H + 0.15, p.W + 0.2); groupe.add(e4);
+  scene.add(groupe);
+  controls.target.set(p.L / 2, p.H * 0.4, p.W / 2);
+  if (premiere) { camera.position.set(-p.L * 0.9, p.H * 2.0, p.W * 2.4); premiere = false; }
+  controls.update();
+}
+function taille() {
+  const w = box.clientWidth, h = box.clientHeight;
+  renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix();
+}
+new ResizeObserver(taille).observe(box); taille();
+(function boucle() { requestAnimationFrame(boucle); controls.update(); renderer.render(scene, camera); })();
+window.__vue = { maj };
+</script>
+<script>
+// branche la vue 3D quand le module est chargé, sinon affiche le message d'erreur
+(function attendre(n) {
+  if (window.__vue) { vue = window.__vue; window.__majTout(); return; }
+  if (n > 100) { document.getElementById('erreur3d').style.display = 'flex'; return; }
+  setTimeout(() => attendre(n + 1), 100);
+})(0);
+</script>
+</body>
+</html>
