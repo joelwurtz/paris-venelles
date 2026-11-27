@@ -11,8 +11,33 @@
   header { padding:8px 14px; background:#3b2a1a; color:#fff; }
   header h1 { margin:0; font-size:17px; }
   header p { margin:2px 0 0; font-size:12px; opacity:.85; }
-  main { display:grid; grid-template-columns: 360px 1fr; gap:10px; padding:10px; }
-  @media (max-width: 900px) { main { grid-template-columns: 1fr; } .coupes { grid-template-columns: 1fr !important; } #vue3d { height: 60vh; } }
+  html, body { overflow-x:hidden; }
+  main { display:grid; grid-template-columns: 360px minmax(0, 1fr); gap:10px; padding:10px; }
+  #resume { display:none; }
+  .mobile { display:none; }
+  @media (max-width: 900px) {
+    header { padding:8px 10px; }
+    header h1 { font-size:16px; }
+    .desktop { display:none; } .mobile { display:inline; }
+    #resume { display:block; position:sticky; top:0; z-index:10; background:#3b2a1a; color:#fff; padding:6px 10px; font-size:14px; box-shadow:0 2px 4px #0003; }
+    #resume b { color:#ffd28a; font-size:18px; }
+    main { display:flex; flex-direction:column; gap:8px; padding:6px; }
+    .droite { order:-1; }
+    #vue3d { height:52vh; min-height:300px; }
+    .coupes { grid-template-columns: minmax(0, 1fr) !important; }
+    .coupes .panneau canvas { height:210px; }
+    .panneau { padding:8px 10px; }
+    label.l { grid-template-columns: minmax(0, 1fr) 76px; }
+    input[type=number], input[type=date] { font-size:16px; width:76px !important; padding:3px; }
+    input[type=date] { width:140px !important; }
+    table.grille td { padding:4px 2px; }
+    table.grille td input[type=range] { display:none; }
+    table.grille td br { display:none; }
+    table.grille td input[type=number] { width:100% !important; max-width:72px; }
+    table.grille th { font-size:11px; }
+    input[type=range] { height:28px; }
+    .radio { font-size:14px; }
+  }
   .panneau { background:#fff; border-radius:8px; padding:10px 12px; box-shadow:0 1px 3px #0002; }
   .panneau h2 { font-size:14px; margin:10px 0 6px; border-bottom:1px solid #eee; padding-bottom:3px; }
   .panneau h2:first-child { margin-top:0; }
@@ -45,8 +70,9 @@
 <body>
 <header>
   <h1>Silo à granulés — modèle 3D, coupes et tonnage</h1>
-  <p>Règle la surface des granulés (9 points) jusqu'à ce que le modèle ressemble à ce que tu vois par la trappe ; le tonnage se recalcule. Souris : clic gauche pour tourner, molette pour zoomer, clic droit pour déplacer.</p>
+  <p><span class="desktop">Règle la surface des granulés (9 points) jusqu'à ce que le modèle ressemble à ce que tu vois par la trappe ; le tonnage se recalcule. Souris : clic gauche pour tourner, molette pour zoomer, clic droit pour déplacer.</span><span class="mobile">Un doigt pour tourner, deux doigts pour zoomer. Réglages et mesures plus bas.</span></p>
 </header>
+<div id="resume"></div>
 <main>
 <div class="panneau">
   <h2>Silo (dimensions intérieures)</h2>
@@ -169,6 +195,11 @@ function volume(p, fnSurf) {
   }
   return v * dx * dy;
 }
+function dateCourte(iso, j) {
+  if (!iso || !isFinite(j)) return '—';
+  const d = new Date(iso + 'T20:00:00'); d.setTime(d.getTime() + j * 86400000);
+  return d.toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' });
+}
 const fr = (n, d = 1) => n.toLocaleString('fr-FR', { minimumFractionDigits: d, maximumFractionDigits: d });
 function ajouterJours(iso, j) {
   if (!iso || !isFinite(j)) return '—';
@@ -193,6 +224,7 @@ function calculer(p) {
     <span>Place libre aujourd'hui</span><b>${fr(libre)} t</b>
     <span>Silo vide vers le</span><b>${ajouterJours(p.date, joursVide)}</b>
     <span>${fr(p.livr, 1)} t rentrent à partir du</span><b>${joursLivr === 0 ? 'maintenant' : ajouterJours(p.date, joursLivr)}</b>`;
+  $('resume').innerHTML = `<b>${fr(tNow)} t</b> dans le silo (${fr(100 * tNow / tFull, 0)} %) · vide vers le ${dateCourte(p.date, joursVide)} · ${fr(p.livr, 0)} t possibles dès le ${joursLivr === 0 ? 'maintenant' : dateCourte(p.date, joursLivr)}`;
 }
 
 // ---------- Coupes 2D ----------
@@ -231,7 +263,7 @@ function dessinerCoupe(canvas, p, axe, pos) {
   for (let z = 0; z <= p.H + 1e-9; z += 0.5) { c.fillText(fr(z, 1), X(0) - 4, Y(z) + 4); c.beginPath(); c.moveTo(X(0) - 2, Y(z)); c.lineTo(X(0), Y(z)); c.stroke(); }
   c.textAlign = 'center';
   for (let t = 0; t <= long + 1e-9; t += 0.5) c.fillText(fr(t, 1), X(t), Y(0) + 14);
-  c.fillStyle = '#2a7'; c.textAlign = 'left'; c.fillText('niveau « plein »', X(0) + 4, Y(p.plein) - 4);
+  c.fillStyle = '#2a7'; c.textAlign = 'left'; c.fillText('niveau « plein »', X(0) + 4, Y(p.plein) + 13);
   const lab = axe === 'L' ? `à ${fr(pos, 2)} m de la paroi gauche` : `à ${fr(pos, 2)} m de la trappe`;
   c.fillStyle = '#555'; c.textAlign = 'right'; c.fillText(lab, X(long), Y(p.H) - 6);
 }
@@ -368,7 +400,12 @@ function maj(p) {
   const e4 = etiquette('droite'); e4.position.set(p.L / 2, p.H + 0.15, p.W + 0.2); groupe.add(e4);
   scene.add(groupe);
   controls.target.set(p.L / 2, p.H * 0.4, p.W / 2);
-  if (premiere) { camera.position.set(-p.L * 0.9, p.H * 2.0, p.W * 2.4); premiere = false; }
+  if (premiere) {
+    const f = Math.max(1, 1.25 / camera.aspect);  // écran en portrait : reculer la caméra
+    const t = controls.target;
+    camera.position.set(t.x + (-p.L * 0.9 - t.x) * f, t.y + (p.H * 2.0 - t.y) * f, t.z + (p.W * 2.4 - t.z) * f);
+    premiere = false;
+  }
   controls.update();
 }
 function taille() {
